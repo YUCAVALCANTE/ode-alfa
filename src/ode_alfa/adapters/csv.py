@@ -12,22 +12,22 @@ from __future__ import annotations
 import csv
 import os
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 from ..batch import BatchResult
 from ..errors import ConfigurationError, InputError
 
 
-def iter_column(
+def iter_columns(
     path: str | os.PathLike[str],
-    column: str,
+    columns: Sequence[str],
     *,
     delimiter: str = ",",
     encoding: str = "utf-8-sig",
     blank_as_missing: bool = False,
-) -> Iterator[str | None]:
-    """Yield the values of ``column`` as ``str`` (or ``None`` for blanks, if requested).
+) -> Iterator[tuple[str | None, ...]]:
+    """Yield a tuple with the values of ``columns`` for each row, as text.
 
     ``utf-8-sig`` reads plain UTF-8 and also drops a leading BOM.
     """
@@ -46,9 +46,10 @@ def iter_column(
             names = [h.strip() for h in header]
             if len(set(names)) != len(names):
                 raise InputError("duplicated column names in header")
-            if column not in names:
-                raise ConfigurationError(f"column {column!r} not found in header")
-            pos, width = names.index(column), len(names)
+            for c in columns:
+                if c not in names:
+                    raise ConfigurationError(f"column {c!r} not found in header")
+            pos, width = [names.index(c) for c in columns], len(names)
             for row in reader:
                 if not row:
                     continue  # blank line
@@ -56,12 +57,28 @@ def iter_column(
                     raise InputError(
                         f"line {reader.line_num}: expected {width} fields, got {len(row)}"
                     )
-                value = row[pos]
-                yield None if blank_as_missing and not value.strip() else value
+                yield tuple(
+                    None if blank_as_missing and not row[i].strip() else row[i] for i in pos
+                )
         except csv.Error as exc:
             raise InputError(f"line {reader.line_num}: malformed CSV ({exc})") from None
         except UnicodeDecodeError:
             raise InputError(f"line {reader.line_num}: not valid {encoding}") from None
+
+
+def iter_column(
+    path: str | os.PathLike[str],
+    column: str,
+    *,
+    delimiter: str = ",",
+    encoding: str = "utf-8-sig",
+    blank_as_missing: bool = False,
+) -> Iterator[str | None]:
+    """Yield the values of ``column`` as ``str`` (or ``None`` for blanks, if requested)."""
+    for (value,) in iter_columns(
+        path, [column], delimiter=delimiter, encoding=encoding, blank_as_missing=blank_as_missing
+    ):
+        yield value
 
 
 def write_results(path: str | os.PathLike[str], results: Iterable[BatchResult]) -> int:
