@@ -34,13 +34,13 @@ official modulo-11 check digits, and tells you *why* a value was rejected.
 ```python
 from ode_alfa import cpf, cnpj
 
-cpf.is_valid("123.456.789-09")        # True
-cnpj.is_valid("00.000.000/E08G-12")   # True (alphanumeric)
-cnpj.calculate_dv("00000000E08G")     # "12"
-cnpj.format("00000000E08G12")         # "00.000.000/E08G-12"
+cpf.is_valid("123.456.789-09")  # True
+cnpj.is_valid("00.000.000/E08G-12")  # True (alphanumeric)
+cnpj.calculate_dv("00000000E08G")  # "12"
+cnpj.format("00000000E08G12")  # "00.000.000/E08G-12"
 
 r = cnpj.validate("00.000.000/E08G-13")
-r.valid, r.reason, r.expected_dv      # (False, "DV_MISMATCH", "12")
+r.valid, r.reason, r.expected_dv  # (False, "DV_MISMATCH", "12")
 ```
 
 `validate` never raises on bad input. `reason` is one of `OK`, `MISSING`, `EXPECTED_ASCII_TEXT`,
