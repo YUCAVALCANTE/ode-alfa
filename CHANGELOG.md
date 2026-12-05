@@ -4,6 +4,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões: 
 
 ## [Não publicado]
 
+## [0.1.1] - 2026-12-05
+### Alterado
+- README bilíngue (inglês e português) e descrição do pacote deixando claro que é para CPF e
+  CNPJ brasileiros; status atualizado (a página do PyPI da 0.1.0 ainda dizia "não publicado").
+- Classificadores de idioma e palavras-chave em inglês. Nenhuma mudança de código.
+
 ## [0.1.0] - 2026-12-05
 ### Adicionado
 - Cálculo e validação de DV para CPF e CNPJ numérico e alfanumérico (módulo 11, ASCII − 48).

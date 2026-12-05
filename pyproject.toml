@@ -5,17 +5,19 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ode-alfa"
 dynamic = ["version"]
-description = "Offline CPF and CNPJ (numeric and alphanumeric) check-digit validation"
+description = "Offline validation of Brazilian CPF and CNPJ numbers, including the new alphanumeric CNPJ"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Yury Cavalcante" }]
-keywords = ["cpf", "cnpj", "cnpj-alfanumerico", "brasil", "validation", "data-quality"]
+keywords = ["cpf", "cnpj", "cnpj-alfanumerico", "alphanumeric-cnpj", "brazil", "brasil", "receita-federal", "validation", "data-quality"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
+    "Natural Language :: English",
+    "Natural Language :: Portuguese (Brazilian)",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
