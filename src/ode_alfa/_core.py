@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 Kind = Literal["cpf", "cnpj"]
@@ -38,11 +38,12 @@ _WEIGHTS: dict[Kind, tuple[Sequence[int], Sequence[int]]] = {
 class Validation:
     """Structured result of a validation.
 
-    ``normalized`` holds the full identifier: do not write it to logs or reports when it is a CPF.
+    ``normalized`` holds the full identifier. It is left out of ``repr``/``str`` so that logging a
+    result does not leak a CPF; read the attribute explicitly when you need it.
     """
 
     valid: bool
-    normalized: str | None
+    normalized: str | None = field(repr=False)
     reason: Reason
     expected_dv: str | None = None
 

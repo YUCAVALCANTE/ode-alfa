@@ -147,3 +147,10 @@ def test_cli(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr("sys.stdin", io.StringIO("123.456.789-09\n111.111.111-11\n"))
     assert main(["validate", "cpf", "-"]) == 1
     assert capsys.readouterr().out.split() == ["OK", "REPEATED_SEQUENCE"]
+
+
+def test_repr_nao_expoe_identificador() -> None:
+    r = cpf.validate("123.456.789-09")
+    assert r.normalized == "12345678909"
+    assert "12345678909" not in repr(r)
+    assert "12345678909" not in str(r)

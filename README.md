@@ -29,10 +29,7 @@ por que um valor foi rejeitado.
 ## Instalação
 
 ```bash
-# depois da publicação
 pip install ode-alfa
-# hoje, a partir do código
-pip install git+https://github.com/YUCAVALCANTE/ode-alfa
 ```
 
 ## Uso
@@ -75,6 +72,7 @@ cat cpfs.txt | ode-alfa validate cpf -        # um por linha, sem expor CPF no h
 ```
 
 A CLI imprime só o motivo, nunca o identificador. Saída: 0 válido, 1 inválido, 2 erro de entrada.
+Detalhes em [docs/privacidade.md](docs/privacidade.md).
 
 ## Como o DV é calculado
 
@@ -88,10 +86,20 @@ cálculo do DV2.
 | CNPJ DV1 | 5 4 3 2 9 8 7 6 5 4 3 2 |
 | CNPJ DV2 | 6 5 4 3 2 9 8 7 6 5 4 3 2 |
 
+O exemplo oficial da Receita Federal (`12.ABC.345/01DE-35`, somas 459 e 424) é verificado passo a
+passo em `tests/test_conformidade_rfb.py`.
+
+## Comparação com o validate-docbr
+
+Os dois concordam em todos os dígitos verificadores, inclusive no CNPJ alfanumérico, e têm
+desempenho parecido. O `ode-alfa` se diferencia pelo contrato de entrada (motivo estruturado,
+máscara estrita, recusa de `int`) e pela CLI que não expõe o identificador. Casos, números e
+conclusão em [docs/comparacao-validate-docbr.md](docs/comparacao-validate-docbr.md).
+
 ## Roadmap
 
-- **v0.1** (gate 20/12/2026): núcleo, CLI, comparação de conformidade com o `validate-docbr`, publicação.
-- **v0.2:** adaptadores de lote CSV/Parquet e métricas.
+- **v0.1** (05/12/2026): núcleo, CLI, conformidade com o exemplo oficial da Receita, comparação com o `validate-docbr`, revisão de privacidade, publicação.
+- **v0.2:** adaptadores de lote CSV/Parquet, relatório de motivos e benchmark com o cadastro público da Receita.
 - **v0.3:** scanner de código (casts numéricos e regex destrutivas) e auditoria de colisões.
 
 Privacidade: não use CPF real em issues, testes ou exemplos. Ver [SECURITY.md](SECURITY.md).
