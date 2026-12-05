@@ -58,7 +58,7 @@ jobs:
           cd /tmp && /tmp/limpo/bin/python -c "import ode_alfa; print(ode_alfa.__version__)"
           /tmp/limpo/bin/ode-alfa validate cnpj 00.000.000/E08G-12
           test "$(/tmp/limpo/bin/ode-alfa dv cnpj 00000000E08G)" = "12"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
