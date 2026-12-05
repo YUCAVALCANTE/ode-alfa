@@ -16,12 +16,12 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,parquet]"
       - name: Ruff
         run: ruff check . && ruff format --check .
       - name: Mypy
         run: mypy src
-      - name: Cobertura (mínimo 90%)
+      - name: Cobertura com o extra Parquet (mínimo 90%)
         run: pytest -q --cov=ode_alfa --cov-report=term-missing --cov-fail-under=90
       - name: Auditoria de dependências
         run: pip-audit --skip-editable
@@ -62,6 +62,13 @@ jobs:
           cd /tmp && /tmp/limpo/bin/python -c "import ode_alfa; print(ode_alfa.__version__)"
           /tmp/limpo/bin/ode-alfa validate cnpj 00.000.000/E08G-12
           test "$(/tmp/limpo/bin/ode-alfa dv cnpj 00000000E08G)" = "12"
+          printf 'CNPJ\n12.ABC.345/01DE-35\n' > /tmp/b.csv
+          /tmp/limpo/bin/ode-alfa batch cnpj /tmp/b.csv --column CNPJ
+          # sem o extra, Parquet falha com código 2 e instrução de instalação
+          touch /tmp/b.parquet
+          set +e; /tmp/limpo/bin/ode-alfa batch cnpj /tmp/b.parquet --column CNPJ; s=$?; set -e
+          test "$s" = "2"
+          /tmp/limpo/bin/python -c "import importlib.util as u; assert u.find_spec('pyarrow') is None"
       - uses: actions/upload-artifact@v7
         with:
           name: dist

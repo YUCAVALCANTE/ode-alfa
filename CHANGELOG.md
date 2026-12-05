@@ -4,6 +4,23 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões: 
 
 ## [Não publicado]
 
+## [0.2.0] - 2026-12-05
+### Adicionado
+- `ode_alfa.batch`: `iter_validate` (streaming, ordem preservada, `normalized` só por opção),
+  `summarize`, `validate_many`, `Summarizer`, `BatchResult` e `BatchSummary`.
+- Adaptadores `ode_alfa.adapters.csv` (biblioteca padrão; erros com número de linha, sem valores;
+  saída por linha atômica) e `ode_alfa.adapters.parquet` (extra `parquet`, PyArrow; rejeita colunas
+  numéricas antes da leitura).
+- `ode_alfa.profiling`: relatório JSON versionado (`schema_version` "1"), sem identificadores,
+  com `complete`/`error` para execuções interrompidas.
+- `ode_alfa.errors`: `BatchError` e subclasses com `code` estável.
+- CLI `ode-alfa batch {cpf,cnpj} ARQUIVO --column ...` com códigos de saída 0/1/2.
+- `docs/batch.md` e `benchmarks/lote.py` (CSV e Parquet, 100 mil e 1 milhão de linhas).
+
+### Alterado
+- CI testa o extra Parquet no job de qualidade e a instalação mínima (sem PyArrow) no smoke test.
+- API da 0.1 inalterada.
+
 ## [0.1.2] - 2026-12-05
 ### Adicionado
 - `docs/api.md` (referência bilíngue das cinco funções, `Validation` e CLI) e
