@@ -25,7 +25,7 @@ that strips non-digits or stores the CNPJ as an integer now destroys data silent
 treats CPF and CNPJ as **text**, computes and checks the official modulo-11 check digits, and
 tells you *why* a value was rejected.
 
-- Pure Python, no dependencies, no network access, fully typed.
+- Pure Python, no required dependencies, no network access, fully typed.
 - Does not fix identifiers, restore lost leading zeros, or say who a number belongs to.
 - A correct check digit does **not** prove the CPF/CNPJ exists or is active.
 - Verified step by step against the [official Receita Federal example](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/cnpj/cnpj-alfanumerico.pdf) (`12.ABC.345/01DE-35`).
@@ -87,6 +87,25 @@ Exit codes: 0 valid, 1 invalid, 2 input error. `validate` never echoes the ident
 and `dv` print what you asked for. `Validation.normalized` is kept out of `repr`, so logging a
 result does not leak a CPF. Details: [privacy review](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/docs/privacidade.md) (Portuguese).
 
+### Batch, CSV and Parquet
+
+```bash
+ode-alfa batch cnpj clients.csv --column CNPJ --summary report.json
+pip install "ode-alfa[parquet]"  # optional extra for Parquet
+ode-alfa batch cnpj clients.parquet --column CNPJ --summary report.json
+```
+
+```python
+from ode_alfa import batch
+
+summary = batch.validate_many(["12.ABC.345/01DE-35", None], "cnpj")
+summary.total, summary.valid, summary.by_reason["MISSING"]  # (2, 1, 1)
+```
+
+Streaming (constant memory), columns read as text, numeric Parquet columns rejected before
+reading, a versioned JSON report with no identifiers, and exit codes 0/1/2 (2 = incomplete run).
+About 45–50k rows/s on a laptop. Details: [docs/batch.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/docs/batch.md).
+
 ### Known limitation
 
 With alphanumeric CNPJs, modulo 11 cannot detect swapping a character for another whose value
@@ -101,7 +120,7 @@ differs by a multiple of 11 (e.g. `6`↔`A`, `A`↔`L`). This is a property of t
 ### Roadmap
 
 - **Implemented (0.1):** core validation, CLI, official-example conformance, property tests.
-- **Planned (0.2):** streaming batch API, CSV and optional Parquet adapters, JSON quality report.
+- **Implemented (0.2):** streaming batch API, CSV and optional Parquet adapters, JSON quality report.
 - **Planned (0.3):** static scanner for destructive casts/regexes and before/after migration audit.
 
 ## Português
@@ -113,7 +132,7 @@ tudo que não é dígito ou guardam o CNPJ como número inteiro passam a destrui
 `ode-alfa` trata CPF e CNPJ como **texto**, calcula e confere os dígitos verificadores pelo
 módulo 11 oficial e explica *por que* um valor foi rejeitado.
 
-- Python puro, sem dependências, sem acesso à rede, com tipagem completa.
+- Python puro, sem dependências obrigatórias, sem acesso à rede, com tipagem completa.
 - Não corrige identificadores, não reconstrói zeros perdidos e não diz a quem um número pertence.
 - Um DV correto **não** prova que o CPF/CNPJ existe ou está ativo.
 - Conferido passo a passo com o [exemplo oficial da Receita Federal](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/cnpj/cnpj-alfanumerico.pdf) (`12.ABC.345/01DE-35`).
@@ -175,6 +194,25 @@ Saída: 0 válido, 1 inválido, 2 erro de entrada. `validate` nunca ecoa o ident
 `dv` imprimem o que foi pedido. `Validation.normalized` fica fora do `repr`, então registrar um
 resultado em log não vaza CPF. Detalhes em [docs/privacidade.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/docs/privacidade.md).
 
+### Lote, CSV e Parquet
+
+```bash
+ode-alfa batch cnpj clientes.csv --column CNPJ --summary relatorio.json
+pip install "ode-alfa[parquet]"  # extra opcional para Parquet
+ode-alfa batch cnpj clientes.parquet --column CNPJ --summary relatorio.json
+```
+
+```python
+from ode_alfa import batch
+
+resumo = batch.validate_many(["12.ABC.345/01DE-35", None], "cnpj")
+resumo.total, resumo.valid, resumo.by_reason["MISSING"]  # (2, 1, 1)
+```
+
+Streaming (memória constante), colunas lidas como texto, coluna Parquet numérica rejeitada antes
+da leitura, relatório JSON versionado sem identificadores e códigos de saída 0/1/2 (2 = execução
+incompleta). Cerca de 45–50 mil linhas/s num notebook. Detalhes em [docs/batch.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/docs/batch.md).
+
 ### Como o DV é calculado
 
 Módulo 11: `S = Σ valor × peso`, `r = S mod 11`, DV = 0 se `r < 2`, senão `11 − r`. No CNPJ,
@@ -203,7 +241,7 @@ oficial, não do pacote, e está coberta por teste de propriedade.
 ### Roadmap
 
 - **Implementado (0.1):** validação, CLI, conformidade com o exemplo oficial, testes de propriedade.
-- **Planejado (0.2):** API de lote em streaming, adaptadores CSV e Parquet (opcional), relatório JSON.
+- **Implementado (0.2):** API de lote em streaming, adaptadores CSV e Parquet (opcional), relatório JSON.
 - **Planejado (0.3):** scanner estático de conversões e regex destrutivas e auditoria de migração.
 
 Privacidade: não use CPF real em issues, testes ou exemplos. Ver [SECURITY.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/SECURITY.md).
