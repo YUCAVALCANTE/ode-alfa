@@ -4,6 +4,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões: 
 
 ## [Não publicado]
 
+## [0.1.2] - 2026-12-05
+### Adicionado
+- `docs/api.md` (referência bilíngue das cinco funções, `Validation` e CLI) e
+  `docs/migracao-cnpj.md` (checklist de migração para o CNPJ alfanumérico, exemplo com pandas).
+- `examples/pandas_validacao.py`.
+- Testes de propriedade (Hypothesis), de privacidade da CLI e das exceções; cobertura mínima de
+  90% e `pip-audit` no CI.
+
+### Alterado
+- README com paridade entre inglês e português: contrato, ETL/pandas, privacidade, referências e
+  roadmap separando implementado de planejado. Nenhuma mudança de API.
+
 ## [0.1.1] - 2026-12-05
 ### Alterado
 - README bilíngue (inglês e português) e descrição do pacote deixando claro que é para CPF e
