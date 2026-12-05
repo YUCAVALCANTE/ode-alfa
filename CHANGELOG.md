@@ -4,6 +4,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões: 
 
 ## [Não publicado]
 
+## [0.3.0] - 2026-12-05
+### Adicionado
+- `ode_alfa.audit.scanner` e CLI `ode-alfa scan`: varredura estática (AST, sem executar) de
+  código Python com as regras ODE001–ODE005, confiança `high`/`review`, supressão por linha,
+  exclusões e relatório JSON sem trecho de código; arquivos não analisados tornam a varredura
+  incompleta.
+- `ode_alfa.audit.migration` e CLI `ode-alfa audit`: comparação antes/depois por chave estável,
+  com categorias excludentes, sinais de perda de validade e colisão, diagnósticos de chave e
+  limite explícito de linhas.
+- Adaptadores com várias colunas: `adapters.csv.iter_columns` e `adapters.parquet.iter_columns`.
+- `docs/auditoria.md`.
+
 ## [0.2.0] - 2026-12-05
 ### Adicionado
 - `ode_alfa.batch`: `iter_validate` (streaming, ordem preservada, `normalized` só por opção),

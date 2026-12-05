@@ -106,6 +106,19 @@ Streaming (constant memory), columns read as text, numeric Parquet columns rejec
 reading, a versioned JSON report with no identifiers, and exit codes 0/1/2 (2 = incomplete run).
 About 45–50k rows/s on a laptop. Details: [docs/batch.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/docs/batch.md).
 
+### Audit: legacy code and migrations
+
+```bash
+ode-alfa scan ./src --output findings.json  # int(cnpj), re.sub(r"\D", "", cnpj), zfill...
+ode-alfa audit cnpj before.csv after.csv --key CLIENT_ID --column CNPJ --summary migration.json
+```
+
+`scan` parses Python with `ast` (never imports or runs it) and reports destructive handling of
+identifiers (rules ODE001–ODE005) with file, line and confidence, never source text. `audit`
+pairs two versions of a table by a stable key and counts unchanged, format-only and changed
+values, lost validity and collisions, without printing documents. Both are review tools: they
+do not fix code or data. Details: [docs/auditoria.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/docs/auditoria.md).
+
 ### Known limitation
 
 With alphanumeric CNPJs, modulo 11 cannot detect swapping a character for another whose value
@@ -121,7 +134,8 @@ differs by a multiple of 11 (e.g. `6`↔`A`, `A`↔`L`). This is a property of t
 
 - **Implemented (0.1):** core validation, CLI, official-example conformance, property tests.
 - **Implemented (0.2):** streaming batch API, CSV and optional Parquet adapters, JSON quality report.
-- **Planned (0.3):** static scanner for destructive casts/regexes and before/after migration audit.
+- **Implemented (0.3):** static scanner for destructive casts/regexes and before/after migration audit.
+- **Next:** SQL and notebook scanning, larger-than-memory audit, benchmark on the public Receita registry.
 
 ## Português
 
@@ -213,6 +227,20 @@ Streaming (memória constante), colunas lidas como texto, coluna Parquet numéri
 da leitura, relatório JSON versionado sem identificadores e códigos de saída 0/1/2 (2 = execução
 incompleta). Cerca de 45–50 mil linhas/s num notebook. Detalhes em [docs/batch.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/docs/batch.md).
 
+### Auditoria: código legado e migrações
+
+```bash
+ode-alfa scan ./src --output achados.json  # int(cnpj), re.sub(r"\D", "", cnpj), zfill...
+ode-alfa audit cnpj antes.csv depois.csv --key ID_CLIENTE --column CNPJ --summary migracao.json
+```
+
+`scan` lê o código Python com `ast` (sem importar nem executar) e aponta tratamentos destrutivos
+de identificadores (regras ODE001–ODE005) com arquivo, linha e confiança, nunca o trecho de
+código. `audit` pareia duas versões de uma tabela por uma chave estável e conta valores
+inalterados, só de formatação e alterados, perdas de validade e colisões, sem imprimir
+documentos. As duas são ferramentas de revisão: não corrigem código nem dados. Detalhes em
+[docs/auditoria.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/docs/auditoria.md).
+
 ### Como o DV é calculado
 
 Módulo 11: `S = Σ valor × peso`, `r = S mod 11`, DV = 0 se `r < 2`, senão `11 − r`. No CNPJ,
@@ -242,7 +270,8 @@ oficial, não do pacote, e está coberta por teste de propriedade.
 
 - **Implementado (0.1):** validação, CLI, conformidade com o exemplo oficial, testes de propriedade.
 - **Implementado (0.2):** API de lote em streaming, adaptadores CSV e Parquet (opcional), relatório JSON.
-- **Planejado (0.3):** scanner estático de conversões e regex destrutivas e auditoria de migração.
+- **Implementado (0.3):** scanner estático de conversões e regex destrutivas e auditoria de migração.
+- **Próximos:** scanner de SQL e notebooks, auditoria além da memória, benchmark com o cadastro público da Receita.
 
 Privacidade: não use CPF real em issues, testes ou exemplos. Ver [SECURITY.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/SECURITY.md).
 Licença Apache-2.0 · Autor: [Yury Cavalcante](https://yucavalcante.com).
