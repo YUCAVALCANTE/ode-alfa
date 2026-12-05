@@ -223,7 +223,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="ode-alfa",
         description="Validação matemática offline de CPF e CNPJ (numérico e alfanumérico).",
         epilog="Use '-' como VALOR para ler um identificador por linha da entrada padrão "
-        "(evita expor CPF no histórico do shell).",
+        "(evita expor CPF no histórico do shell). Outros comandos: 'ode-alfa batch' (CSV/Parquet), "
+        "'ode-alfa scan' (código Python) e 'ode-alfa audit' (migração); use --help em cada um.",
     )
     parser.add_argument("--version", action="version", version=f"ode-alfa {__version__}")
     parser.add_argument("operation", choices=["validate", "dv", "format"])

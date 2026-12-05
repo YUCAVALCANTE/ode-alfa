@@ -65,3 +65,10 @@ def test_parquet_pela_extensao(tmp_path: Path, capsys: pytest.CaptureFixture[str
 def test_modo_antigo_continua(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["validate", "cpf", "123.456.789-09"]) == 0
     assert capsys.readouterr().out.strip() == "OK"
+
+
+def test_help_lista_comandos(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    ajuda = capsys.readouterr().out
+    assert "ode-alfa batch" in ajuda and "ode-alfa scan" in ajuda and "ode-alfa audit" in ajuda

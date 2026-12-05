@@ -3,6 +3,8 @@
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões: [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não publicado]
+### Alterado
+- `ode-alfa --help` menciona os comandos `batch`, `scan` e `audit`.
 
 ## [0.3.0] - 2026-12-05
 ### Adicionado
