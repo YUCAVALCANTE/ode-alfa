@@ -134,3 +134,73 @@ def test_cli_scan(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (tmp_path / "ruim.py").write_text("def (:\n", encoding="utf-8")
     assert main(["scan", str(tmp_path)]) == 2
     assert main(["scan", str(tmp_path / "nada")]) == 2
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        'P = re.compile(r"\\D")\nx = P.sub("", cnpj)\n',
+        '\nx = re.compile(r"[^0-9]+").sub("", cnpj)\n',
+        '\nx = "".join(c for c in cnpj if c.isdigit())\n',
+        '\nx = "".join([c for c in cnpj if c in "0123456789"])\n',
+        '\nx = "".join(c for c in cnpj if c in string.digits)\n',
+        '\nx = "".join(filter(str.isdigit, cnpj))\n',
+        '\nx = "".join(filter(lambda c: c.isdigit(), cnpj))\n',
+    ],
+)
+def test_remocao_de_nao_digitos_sem_re_sub(src: str) -> None:
+    assert regras(src) == [("ODE002", 2, "high")]
+
+
+LIMPA = 'def limpa(v):\n    return re.sub(r"\\D", "", v)\n'
+
+
+@pytest.mark.parametrize(
+    ("uso", "conf"),
+    [
+        ("x = limpa(cnpj)", "high"),
+        ("x = limpa(documento)", "review"),
+        ('x = df["CNPJ"].apply(limpa)', "high"),
+        ("x = list(map(limpa, cnpjs))", "high"),
+        ('x = df["CNPJ"].map(lambda v: re.sub(r"\\D", "", v))', "high"),
+    ],
+)
+def test_funcao_auxiliar(uso: str, conf: str) -> None:
+    assert regras(LIMPA + uso + "\n") == [("ODE006", 3, conf)]
+
+
+def test_funcao_auxiliar_negativos() -> None:
+    assert regras(LIMPA + "x = limpa(telefone)\n") == []
+    # o parâmetro já se chama cnpj: um achado só, na própria operação
+    src = 'def limpa(cnpj):\n    return re.sub(r"\\D", "", cnpj)\nx = limpa(cnpj)\n'
+    assert regras(src) == [("ODE002", 2, "high")]
+    # nome redefinido é ambíguo; função que tira só a máscara está correta
+    assert regras(LIMPA + "def limpa(v):\n    return v\nx = limpa(cnpj)\n") == []
+    assert regras('def m(v):\n    return re.sub(r"[./-]", "", v)\nx = m(cnpj)\n') == []
+    assert regras('x = "".join(c for c in cnpj if c.isalnum())\n') == []
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        'x = re.fullmatch(r"\\d{14}", cnpj)',
+        'x = re.match(r"^\\d{2}\\.\\d{3}\\.\\d{3}/\\d{4}-\\d{2}$", cnpj)',
+        'x = re.findall(r"\\d+", cnpj)',
+        'x = df["CNPJ"].str.extract(r"(\\d+)")',
+        "x = cnpj.isdigit()",
+        'x = df["CNPJ"].str.isdigit()',
+    ],
+)
+def test_so_digitos_em_cnpj(src: str) -> None:
+    assert regras(src + "\n") == [("ODE007", 1, "review")]
+
+
+def test_so_digitos_negativos() -> None:
+    src = """
+a = cpf.isdigit()
+b = re.fullmatch(r"\\d{11}", cpf)
+c = cnpj[i].isdigit()
+d = re.fullmatch(r"[0-9A-Z]{12}\\d{2}", cnpj)
+e = re.fullmatch(r"\\d{8}", cep)
+"""
+    assert regras(src) == []

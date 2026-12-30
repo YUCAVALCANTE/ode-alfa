@@ -103,3 +103,30 @@ def test_cli_audit_parquet_com_chave_numerica(
     assert main(args) == 0
     d = json.loads(capsys.readouterr().out)
     assert d["by_category"]["FORMAT_ONLY"] == 1 and d["by_category"]["UNCHANGED"] == 1
+
+
+# Válidos e distintos; sem as letras, os dois viram 123456700020 (12 dígitos, inválido).
+C1, C2, SEM_LETRAS = "1A2345670B0020", "1B2345670A0020", "123456700020"
+
+
+@pytest.mark.parametrize(
+    "depois", [SEM_LETRAS, int(SEM_LETRAS), float(SEM_LETRAS), SEM_LETRAS.zfill(14)]
+)
+def test_colisao_silenciosa_com_valor_invalido(depois: object) -> None:
+    r = compare(
+        [("1", C1), ("2", C2), ("3", N1)], [("1", depois), ("2", depois), ("3", N1)], "cnpj"
+    )
+    assert (r.collision_groups, r.collision_keys, r.valid_to_invalid) == (1, 2, 2)
+
+
+@pytest.mark.parametrize(
+    "marcador", [None, "", "N/A", "0", 0, "1", "0" * 14, "9" * 14, float("nan"), True]
+)
+def test_marcador_nao_e_colisao(marcador: object) -> None:
+    r = compare([("1", C1), ("2", C2)], [("1", marcador), ("2", marcador)], "cnpj")
+    assert (r.collision_keys, r.valid_to_invalid) == (0, 2) and not r.clean
+
+
+def test_mesma_empresa_repetida_nao_e_colisao() -> None:
+    r = compare([("1", C1), ("2", C1)], [("1", SEM_LETRAS), ("2", SEM_LETRAS)], "cnpj")
+    assert r.collision_keys == 0

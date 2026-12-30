@@ -12,7 +12,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import get_args
 
-from ._core import Kind, Reason, validate
+from ._core import Kind, Reason, check
 
 REASONS: tuple[Reason, ...] = get_args(Reason)
 _KINDS: tuple[Kind, ...] = get_args(Kind)
@@ -63,9 +63,10 @@ def iter_validate(
     """
     k = _check_kind(kind)
     for i, value in enumerate(values):
-        r = validate(value, k)
-        alnum = r.valid and r.normalized is not None and not r.normalized[:-2].isdigit()
-        yield BatchResult(i, r.valid, r.reason, alnum, r.normalized if include_normalized else None)
+        reason, doc, _ = check(value, k)
+        ok = reason == "OK"
+        alnum = ok and doc is not None and not doc.isdigit()
+        yield BatchResult(i, ok, reason, alnum, doc if include_normalized else None)
 
 
 class Summarizer:
@@ -82,6 +83,20 @@ class Summarizer:
         if r.valid:
             self._valid += 1
             self._alnum += r.alphanumeric
+
+    def count(self, values: Iterable[object]) -> None:
+        """Validate and count ``values`` without building a result per item (faster).
+
+        If the iterable raises, the items consumed so far are already counted.
+        """
+        kind, reasons = self.kind, self._reasons
+        for value in values:
+            reason, doc, _ = check(value, kind)
+            self._total += 1
+            reasons[reason] += 1
+            if reason == "OK":
+                self._valid += 1
+                self._alnum += doc is not None and not doc.isdigit()
 
     def summary(self) -> BatchSummary:
         return BatchSummary(
@@ -103,5 +118,7 @@ def summarize(results: Iterable[BatchResult], kind: Kind) -> BatchSummary:
 
 
 def validate_many(values: Iterable[object], kind: Kind) -> BatchSummary:
-    """Shortcut for ``summarize(iter_validate(values, kind), kind)``."""
-    return summarize(iter_validate(values, kind), kind)
+    """Same result as ``summarize(iter_validate(values, kind), kind)``, faster."""
+    acc = Summarizer(kind)
+    acc.count(values)
+    return acc.summary()

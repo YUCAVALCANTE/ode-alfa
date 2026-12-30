@@ -1,8 +1,9 @@
 """Command line.
 
-``ode-alfa {validate,dv,format} {cpf,cnpj} VALUE``: one value, or ``-`` for one per line on stdin.
+``ode-alfa {validate,dv,format} {cpf,cnpj,chave} VALUE``: one value, or ``-`` (stdin).
 ``ode-alfa batch {cpf,cnpj} FILE --column NAME``: a CSV or Parquet column, with a JSON report.
-``ode-alfa scan PATH``: static scan of Python code for destructive identifier handling.
+``ode-alfa scan PATH``: static scan of Python (and SQL) code for destructive identifier handling.
+``ode-alfa simulate {cpf,cnpj} [FILE] --column C``: what a legacy clean-up would merge.
 ``ode-alfa audit {cpf,cnpj} BEFORE AFTER --key K --column C``: before/after migration audit.
 """
 
@@ -12,7 +13,7 @@ import argparse
 import sys
 from collections.abc import Iterable, Iterator, Sequence
 
-from . import __version__, cnpj, cpf
+from . import __version__, cnpj, cpf, nfe_key
 
 
 def _values(value: str) -> Iterable[str]:
@@ -82,8 +83,7 @@ def _batch(argv: Sequence[str]) -> int:
 
             write_results(args.output, counted())
         else:
-            for _ in counted():
-                pass
+            acc.count(values)
     except BatchError as exc:
         complete, error = False, exc.code
         print(f"ode-alfa: {exc.code}: {exc}", file=sys.stderr)
@@ -116,14 +116,24 @@ def _write_json(data: object, path: str | None) -> None:
         sys.stdout.write(text)
 
 
+def _sarif_prefix(path: str) -> str:
+    """Scanned folder relative to the current one: code scanning needs paths from the root."""
+    from pathlib import Path
+
+    p = Path(path)
+    folder = (p if p.is_dir() else p.parent).resolve()
+    cwd = Path.cwd().resolve()
+    return folder.relative_to(cwd).as_posix() if folder.is_relative_to(cwd) else ""
+
+
 def _scan(argv: Sequence[str]) -> int:
     from .audit import scanner
     from .errors import BatchError
 
     parser = argparse.ArgumentParser(
         prog="ode-alfa scan",
-        description="Procura em código Python operações que destroem CPF/CNPJ (conversão "
-        "numérica, regex que remove letras, zfill...). Não executa nem altera o código.",
+        description="Procura em código Python (e SQL, com --sql) operações que destroem CPF/CNPJ "
+        "(conversão numérica, regex que remove letras, zfill...). Não executa nem altera o código.",
         epilog="Saída: 0 sem achados, 1 com achados, 2 varredura incompleta ou erro. "
         "Suprima uma linha com '# ode-alfa: ignore[ODE001]'.",
     )
@@ -132,15 +142,28 @@ def _scan(argv: Sequence[str]) -> int:
     parser.add_argument("--exclude", action="append", default=[], help="glob a ignorar")
     parser.add_argument("--ignore", action="append", default=[], help="regra a ignorar")
     parser.add_argument("--max-bytes", type=int, default=scanner.DEFAULT_MAX_BYTES)
+    parser.add_argument("--sql", action="store_true", help="inclui arquivos .sql (extra 'sql')")
+    parser.add_argument("--dialect", help="dialeto SQL (ex.: tsql, postgres, bigquery, oracle)")
+    parser.add_argument("--format", choices=["json", "sarif"], default="json")
     args = parser.parse_args(argv)
     try:
         report = scanner.scan_path(
-            args.path, exclude=args.exclude, ignore_rules=args.ignore, max_bytes=args.max_bytes
+            args.path,
+            exclude=args.exclude,
+            ignore_rules=args.ignore,
+            max_bytes=args.max_bytes,
+            sql=args.sql or args.dialect is not None,
+            dialect=args.dialect,
         )
     except BatchError as exc:
         print(f"ode-alfa: {exc.code}: {exc}", file=sys.stderr)
         return 2
-    _write_json(scanner.report_to_dict(report), args.output)
+    if args.format == "sarif":
+        from .audit.sarif import to_sarif
+
+        _write_json(to_sarif(report, prefix=_sarif_prefix(args.path)), args.output)
+    else:
+        _write_json(scanner.report_to_dict(report), args.output)
     if report.findings:
         return 1
     if not report.complete:
@@ -211,6 +234,80 @@ def _audit(argv: Sequence[str]) -> int:
     return 0 if rep.clean else 1
 
 
+def _key(operation: str, raw: str) -> int:
+    """``validate`` and ``dv`` for the 44-character access key."""
+    status = 0
+    for value in _values(raw):
+        if operation == "validate":
+            result = nfe_key.validate(value)
+            print(result.reason)
+            status = max(status, 0 if result.valid else 1)
+            continue
+        try:
+            print(nfe_key.calculate_dv(value))
+        except ValueError as exc:
+            print(str(exc))
+            status = 2
+    return status
+
+
+def _simulate(argv: Sequence[str]) -> int:
+    from pathlib import Path
+
+    from .audit import migration, simulate
+    from .errors import BatchError
+
+    parser = argparse.ArgumentParser(
+        prog="ode-alfa simulate",
+        description="Aplica em memória uma limpeza legada (ex.: remover tudo que não é dígito) e "
+        "conta quantos documentos distintos seriam fundidos ou invalidados. Não altera o arquivo "
+        "nem imprime identificadores.",
+        epilog="Saída: 0 limpeza segura para estes dados, 1 com perdas ou fusões, 2 erro. "
+        "Os CNPJs sintéticos são sorteios uniformes: mostram o risco, não preveem a taxa real.",
+    )
+    parser.add_argument("kind", choices=["cpf", "cnpj"])
+    parser.add_argument("path", metavar="ARQUIVO", nargs="?", help="opcional com --synthetic")
+    parser.add_argument("--column", help="coluna do identificador")
+    parser.add_argument("--transform", choices=simulate.TRANSFORMS, default="digits")
+    parser.add_argument(
+        "--synthetic", type=int, default=0, metavar="N", help="acrescenta N CNPJs com letras"
+    )
+    parser.add_argument("--seed", type=int, default=0, help="semente dos sintéticos")
+    parser.add_argument("--delimiter", default=",", help="CSV: delimitador")
+    parser.add_argument("--max-rows", type=int, default=migration.DEFAULT_MAX_ROWS)
+    parser.add_argument("--summary", metavar="JSON", help="grava o relatório (padrão: stdout)")
+    args = parser.parse_args(argv)
+    if args.path is None and not args.synthetic:
+        parser.error("informe ARQUIVO ou --synthetic N")
+    if args.path is not None and not args.column:
+        parser.error("--column é obrigatório com ARQUIVO")
+
+    values: Iterable[object] = ()
+    if args.path is not None and Path(args.path).suffix.lower() == ".parquet":
+        from .adapters import parquet
+
+        values = parquet.iter_column(args.path, args.column)
+    elif args.path is not None:
+        from .adapters import csv
+
+        values = csv.iter_column(args.path, args.column, delimiter=args.delimiter)
+    try:
+        rep = simulate.simulate(
+            values,
+            args.kind,
+            args.transform,
+            synthetic=args.synthetic,
+            seed=args.seed,
+            max_rows=args.max_rows,
+        )
+    except BatchError as exc:
+        print(f"ode-alfa: {exc.code}: {exc}", file=sys.stderr)
+        _write_json({"schema_version": "1", "complete": False, "error": exc.code}, args.summary)
+        return 2
+    _write_json(rep.to_dict(), args.summary)
+    return 0 if rep.safe else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["batch"]:
@@ -219,18 +316,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _scan(argv[1:])
     if argv[:1] == ["audit"]:
         return _audit(argv[1:])
+    if argv[:1] == ["simulate"]:
+        return _simulate(argv[1:])
     parser = argparse.ArgumentParser(
         prog="ode-alfa",
         description="Validação matemática offline de CPF e CNPJ (numérico e alfanumérico).",
         epilog="Use '-' como VALOR para ler um identificador por linha da entrada padrão "
         "(evita expor CPF no histórico do shell). Outros comandos: 'ode-alfa batch' (CSV/Parquet), "
-        "'ode-alfa scan' (código Python) e 'ode-alfa audit' (migração); use --help em cada um.",
+        "'ode-alfa scan' (código), 'ode-alfa simulate' (ensaio de limpeza) e 'ode-alfa audit' "
+        "(migração); use --help em cada um.",
     )
     parser.add_argument("--version", action="version", version=f"ode-alfa {__version__}")
     parser.add_argument("operation", choices=["validate", "dv", "format"])
-    parser.add_argument("kind", choices=["cpf", "cnpj"])
+    parser.add_argument("kind", choices=["cpf", "cnpj", "chave"])
     parser.add_argument("value", metavar="VALOR")
     args = parser.parse_args(argv)
+    if args.kind == "chave":
+        if args.operation == "format":
+            parser.error("format não se aplica a chave")
+        return _key(args.operation, args.value)
     doc = cpf if args.kind == "cpf" else cnpj
     status = 0
     for value in _values(args.value):

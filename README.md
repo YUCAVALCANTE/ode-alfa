@@ -114,10 +114,22 @@ ode-alfa audit cnpj before.csv after.csv --key CLIENT_ID --column CNPJ --summary
 ```
 
 `scan` parses Python with `ast` (never imports or runs it) and reports destructive handling of
-identifiers (rules ODE001–ODE005) with file, line and confidence, never source text. `audit`
+identifiers (rules ODE001–ODE008) with file, line and confidence, never source text. `audit`
 pairs two versions of a table by a stable key and counts unchanged, format-only and changed
 values, lost validity and collisions, without printing documents. Both are review tools: they
 do not fix code or data. Details: [docs/auditoria.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/docs/auditoria.md).
+
+### Dry run, SQL and access keys (0.4)
+
+```bash
+ode-alfa simulate cnpj clients.csv --column CNPJ   # how many companies would \D cleaning merge?
+ode-alfa simulate cnpj --synthetic 10000           # same question, with generated CNPJs
+pip install "ode-alfa[sql]"
+ode-alfa scan . --sql --dialect tsql --format sarif --output ode-alfa.sarif
+ode-alfa validate chave 52060433009911002506550120000007800267301615  # NF-e access key
+```
+
+Synthetic CNPJs are uniform random draws: they show that a clean-up is unsafe, not the real rate.
 
 ### Known limitation
 
@@ -135,7 +147,8 @@ differs by a multiple of 11 (e.g. `6`↔`A`, `A`↔`L`). This is a property of t
 - **Implemented (0.1):** core validation, CLI, official-example conformance, property tests.
 - **Implemented (0.2):** streaming batch API, CSV and optional Parquet adapters, JSON quality report.
 - **Implemented (0.3):** static scanner for destructive casts/regexes and before/after migration audit.
-- **Next:** SQL and notebook scanning, larger-than-memory audit, benchmark on the public Receita registry.
+- **Implemented (0.4):** clean-up dry run, collisions between invalid values, SQL scanning, SARIF, access keys.
+- **Next:** notebook scanning, larger-than-memory audit, benchmark on the public Receita registry.
 
 ## Português
 
@@ -235,7 +248,7 @@ ode-alfa audit cnpj antes.csv depois.csv --key ID_CLIENTE --column CNPJ --summar
 ```
 
 `scan` lê o código Python com `ast` (sem importar nem executar) e aponta tratamentos destrutivos
-de identificadores (regras ODE001–ODE005) com arquivo, linha e confiança, nunca o trecho de
+de identificadores (regras ODE001–ODE008) com arquivo, linha e confiança, nunca o trecho de
 código. `audit` pareia duas versões de uma tabela por uma chave estável e conta valores
 inalterados, só de formatação e alterados, perdas de validade e colisões, sem imprimir
 documentos. As duas são ferramentas de revisão: não corrigem código nem dados. Detalhes em
@@ -252,6 +265,18 @@ cálculo do DV2.
 | CPF DV1 / DV2 | 10…2 / 11…2 |
 | CNPJ DV1 | 5 4 3 2 9 8 7 6 5 4 3 2 |
 | CNPJ DV2 | 6 5 4 3 2 9 8 7 6 5 4 3 2 |
+
+### Ensaio, SQL e chave de acesso (0.4)
+
+```bash
+ode-alfa simulate cnpj clientes.csv --column CNPJ  # quantas empresas a limpeza com \D fundiria?
+ode-alfa simulate cnpj --synthetic 10000           # a mesma pergunta, com CNPJs gerados
+pip install "ode-alfa[sql]"
+ode-alfa scan . --sql --dialect tsql --format sarif --output ode-alfa.sarif
+ode-alfa validate chave 52060433009911002506550120000007800267301615  # chave da NF-e
+```
+
+Os CNPJs sintéticos são sorteios uniformes: mostram que a limpeza é insegura, não a taxa real.
 
 ### Limitação conhecida
 
@@ -271,7 +296,8 @@ oficial, não do pacote, e está coberta por teste de propriedade.
 - **Implementado (0.1):** validação, CLI, conformidade com o exemplo oficial, testes de propriedade.
 - **Implementado (0.2):** API de lote em streaming, adaptadores CSV e Parquet (opcional), relatório JSON.
 - **Implementado (0.3):** scanner estático de conversões e regex destrutivas e auditoria de migração.
-- **Próximos:** scanner de SQL e notebooks, auditoria além da memória, benchmark com o cadastro público da Receita.
+- **Implementado (0.4):** ensaio de limpeza, colisão entre valores inválidos, SQL, SARIF, chave de acesso.
+- **Próximos:** scanner de notebooks, auditoria além da memória, benchmark com o cadastro público da Receita.
 
 Privacidade: não use CPF real em issues, testes ou exemplos. Ver [SECURITY.md](https://github.com/YUCAVALCANTE/ode-alfa/blob/main/SECURITY.md).
 Licença Apache-2.0 · Autor: [Yury Cavalcante](https://yucavalcante.com).

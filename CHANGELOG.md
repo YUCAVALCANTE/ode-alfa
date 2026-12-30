@@ -3,7 +3,31 @@
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões: [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não publicado]
+
+## [0.4.0] - 2026-12-29
+### Corrigido
+- `ode-alfa audit`: dois documentos válidos distintos que convergem para o mesmo valor **inválido**
+  (o caso típico de remover as letras do CNPJ) agora contam como `collision`. Antes apareciam só
+  como `valid_to_invalid`. Os totais de colisão podem aumentar em relação à 0.3.0. Caso levantado
+  a partir de um comentário no LinkedIn.
+
+### Adicionado
+- `ode-alfa simulate` e `ode_alfa.audit.simulate`: aplica em memória uma limpeza legada e conta
+  quantos documentos distintos ela fundiria ou invalidaria, com CNPJs sintéticos opcionais.
+- `ode-alfa scan --sql [--dialect]`: arquivos `.sql`, inclusive modelos dbt (extra `sql`, sqlglot).
+- `ode-alfa scan --format sarif`: saída SARIF 2.1.0 para o code scanning do GitHub.
+- `ode_alfa.nfe_key` e `ode-alfa {validate,dv} chave`: chave de acesso de 44 posições, com CNPJ
+  alfanumérico. O scanner reconhece nomes como `chave_nfe` e `chNFe`.
+- ODE008: comparação de parte do CNPJ com `0001` para decidir matriz ou filial, sempre `review`.
+- `ode-alfa scan`, ODE002: regex compilada, `"".join(c for c in x if c.isdigit())` e
+  `filter(str.isdigit, x)`.
+- ODE006: identificador passado a uma função do mesmo módulo, ou lambda, que remove todo não
+  dígito, inclusive em `.apply` e `.map`.
+- ODE007: padrão ou teste só de dígitos em CNPJ (`\d{14}`, `(\d+)`, `isdigit()`), sempre `review`.
+
 ### Alterado
+- Validação e lote mais rápidos, com os mesmos resultados. `Summarizer.count` conta sem criar um
+  objeto por linha.
 - `ode-alfa --help` menciona os comandos `batch`, `scan` e `audit`.
 
 ## [0.3.0] - 2026-12-05
