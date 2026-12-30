@@ -90,11 +90,20 @@ def scan_sql(source: str, path: str = "<string>", *, dialect: str | None = None)
 
     hits: set[tuple[str, int, int, Confidence]] = set()
 
-    def add(rule: str, idents: list[Any], *, letters: bool = False, review: bool = False) -> None:
+    def add(
+        rule: str,
+        idents: list[Any],
+        *,
+        letters: bool = False,
+        review: bool = False,
+        cpf: bool = True,
+    ) -> None:
         for ident in idents:
             conf = _hint(ident.name)
             if conf is None or (letters and not _carries_letters(ident.name)):
                 continue
+            if not cpf and conf == "high" and not _carries_letters(ident.name):
+                continue  # a CPF has no letters to lose
             line, end = ident.meta.get("line", 1), ident.meta.get("col", 1)
             col = max(end - len(ident.name) + 1, 1)
             hits.add((rule, line, col, "review" if review else conf))
@@ -134,7 +143,7 @@ def scan_sql(source: str, path: str = "<string>", *, dialect: str | None = None)
             elif isinstance(node, exp.RegexpReplace):
                 pattern, new = text(node.expression), node.args.get("replacement")
                 if pattern and _NONDIGIT.match(pattern) and (new is None or text(new) == ""):
-                    add("ODE002", names(node.this))
+                    add("ODE002", names(node.this), cpf=False)
             elif isinstance(node, exp.ColumnDef) and numeric_type(node.args.get("kind")):
                 add("ODE003", [node.this])
             elif isinstance(node, exp.AlterColumn) and numeric_type(node.args.get("dtype")):

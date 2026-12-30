@@ -21,11 +21,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões: 
 - ODE008: comparação de parte do CNPJ com `0001` para decidir matriz ou filial, sempre `review`.
 - `ode-alfa scan`, ODE002: regex compilada, `"".join(c for c in x if c.isdigit())` e
   `filter(str.isdigit, x)`.
-- ODE006: identificador passado a uma função do mesmo módulo, ou lambda, que remove todo não
+- ODE006: identificador passado a uma função do projeto analisado, mesmo de outro arquivo, ou lambda, que remove todo não
   dígito, inclusive em `.apply` e `.map`.
 - ODE007: padrão ou teste só de dígitos em CNPJ (`\d{14}`, `(\d+)`, `isdigit()`), sempre `review`.
 
 ### Alterado
+- `scan`: remover não dígitos de um CPF deixa de ser achado (CPF não tem letras), assim como nomes
+  como `valor_documento` e `inscricao_municipal` e o teste `len(x) == 11 and x.isdigit()`.
 - Validação e lote mais rápidos, com os mesmos resultados. `Summarizer.count` conta sem criar um
   objeto por linha.
 - `ode-alfa --help` menciona os comandos `batch`, `scan` e `audit`.
