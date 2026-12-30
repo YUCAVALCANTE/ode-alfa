@@ -25,7 +25,7 @@ def validate(value: object) -> Validation:
 
 def is_valid(value: object) -> bool:
     """``True`` only for a well-formed CNPJ with matching check digits."""
-    return _core.validate(value, "cnpj").valid
+    return _core.check(value, "cnpj")[0] == "OK"
 
 
 def format(value: object) -> str:

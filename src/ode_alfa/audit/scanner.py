@@ -1,4 +1,4 @@
-"""Conservative static scanner for Python code that can destroy CPF/CNPJ values.
+"""Conservative static scanner for Python code (and, optionally, SQL) that can destroy CPF/CNPJ.
 
 The code is parsed with :mod:`ast` and never imported or executed. A finding needs both a
 destructive operation (numeric cast, non-digit stripping regex, ``zfill``...) and an operand that
@@ -6,8 +6,12 @@ destructive operation (numeric cast, non-digit stripping regex, ``zfill``...) an
 ``cnpj`` (high confidence) or a weaker hint such as ``documento`` (review). Names are hints, not
 proof of semantics; the scanner never edits code and never reports source text.
 
-Rules: ODE001 numeric cast · ODE002 ``re.sub`` stripping non-digits · ODE003 integer dtype /
-``astype`` · ODE004 ``.str.replace`` stripping non-digits · ODE005 ``zfill``/zero padding.
+Rules: ODE001 numeric cast · ODE002 stripping non-digits (``re.sub``, compiled patterns,
+``isdigit`` filters) · ODE003 integer dtype / ``astype`` · ODE004 ``.str.replace`` stripping
+non-digits · ODE005 ``zfill``/zero padding · ODE006 identifier passed to a function of the same
+module (or a lambda) that strips non-digits · ODE007 digits-only pattern or test on a CNPJ ·
+ODE008 ``0001`` taken as proof that a CNPJ is the head office. Access keys of fiscal documents
+(``chave_nfe``, ``chNFe``) embed a CNPJ and follow the same rules.
 Suppress a line with ``# ode-alfa: ignore`` or ``# ode-alfa: ignore[ODE001]``.
 """
 
@@ -28,12 +32,18 @@ Confidence = Literal["high", "review"]
 
 RULES: dict[str, str] = {
     "ODE001": "Numeric cast of an identifier. Keep CPF/CNPJ as text; fix the source schema.",
-    "ODE002": "Regex removes every non-digit: CNPJ letters are data. Remove only . / - after "
+    "ODE002": "Removes every non-digit: CNPJ letters are data. Remove only . / - after "
     "checking the format (ode_alfa.cnpj.normalize).",
     "ODE003": "Integer/float dtype for an identifier column. Read and store it as string.",
     "ODE004": "str.replace removes every non-digit: CNPJ letters are data. Remove only the mask.",
     "ODE005": "Zero padding rebuilds lost zeros without an authoritative source. Reject and "
     "investigate instead.",
+    "ODE006": "This function removes every non-digit: CNPJ letters are data. Use a function that "
+    "removes only . / - (ode_alfa.cnpj.normalize).",
+    "ODE007": "Digits-only pattern or test: it rejects or truncates a CNPJ with letters. Validate "
+    "with ode_alfa.cnpj.validate (or ode_alfa.nfe_key for access keys).",
+    "ODE008": "The order number 0001 does not prove that a CNPJ is the head office: a branch with "
+    "another number can become one. Use the registry's own field.",
 }
 
 DEFAULT_EXCLUDES = (
@@ -55,9 +65,20 @@ DEFAULT_EXCLUDES = (
 )
 DEFAULT_MAX_BYTES = 2_000_000
 
-_STRONG = re.compile(r"cpf|cnpj", re.I)
-_WEAK = re.compile(r"documento|(^|_)doc($|_)|inscri[cç][aã]o|identificador|tax_?id", re.I)
+_KEY = r"ch_?(?:nf|nfc|ct|mdf)_?e(?![a-z])|chave_?(?:da_?|de_?|do_?)?(?:nf|nfc|ct|mdf)_?e(?![a-z])"
+_ACCESS = r"chave_?(?:de_?)?acesso"
+_STRONG = re.compile(rf"cpf|cnpj|{_KEY}", re.I)
+_LETTERS = re.compile(rf"cnpj|{_KEY}|{_ACCESS}", re.I)  # documents that may contain letters
+_WEAK = re.compile(
+    _ACCESS + r"|documento|(^|_)doc($|_)|inscri[cç][aã]o|identificador|tax_?id", re.I
+)
 _NONDIGIT = re.compile(r"^(\\D\+?|\[\^0-9\]\+?|\[\^\\d\]\+?)$")
+# \\d, \\d+, (\\d+), \\d{14}, or the numeric CNPJ mask, optionally anchored or grouped
+_DIGITS_ONLY = re.compile(
+    r"^\^?\(?(?:(?:\\d|\[0-9\])(?:\+|\{14\}|\{44\})?"
+    r"|(?:(?:\\d|\[0-9\])\{\d\}(?:\\?[./-]\??)?){5})\)?(?:\$|\\Z)?$"
+)
+_DIGIT_TESTS = {"isdigit", "isdecimal", "isnumeric"}
 _NUMERIC_DTYPES = {"int", "float", "int8", "int16", "int32", "int64", "uint64", "float64", "Int64"}
 _IGNORE = re.compile(r"#\s*ode-alfa:\s*ignore(?:\[([A-Z0-9, ]+)\])?")
 
@@ -75,7 +96,7 @@ class Finding:
 @dataclass(frozen=True, slots=True)
 class SkippedFile:
     path: str
-    reason: Literal["SYNTAX_ERROR", "UNREADABLE", "TOO_LARGE", "SYMLINK"]
+    reason: Literal["SYNTAX_ERROR", "UNREADABLE", "TOO_LARGE", "SYMLINK", "UNSUPPORTED_SQL"]
 
 
 @dataclass(slots=True)
@@ -88,6 +109,10 @@ class ScanReport:
     def complete(self) -> bool:
         """``False`` when some file could not be analysed: absence of findings is not approval."""
         return not self.skipped
+
+
+def _carries_letters(text: str) -> bool:
+    return bool(_LETTERS.search(text))
 
 
 def _hint(text: str | None) -> Confidence | None:
@@ -129,7 +154,7 @@ def _single_char(node: ast.AST) -> bool:
 def _mentions_cnpj(node: ast.AST) -> bool:
     for sub in ast.walk(node):
         text = sub.id if isinstance(sub, ast.Name) else getattr(sub, "attr", None)
-        if isinstance(text, str) and "cnpj" in text.lower():
+        if isinstance(text, str) and _carries_letters(text):
             return True
     return False
 
@@ -167,8 +192,97 @@ def _func_name(call: ast.Call) -> str:
     return ""
 
 
+def _keeps_digits(test: ast.AST, var: str) -> bool:
+    """``var.isdigit()``, ``var in "0123456789"`` or ``var in string.digits``."""
+    if isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute):
+        f = test.func
+        return f.attr in _DIGIT_TESTS and isinstance(f.value, ast.Name) and f.value.id == var
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.In):
+        right = test.comparators[0]
+        digits = (isinstance(right, ast.Constant) and right.value == "0123456789") or (
+            isinstance(right, ast.Attribute) and right.attr == "digits"
+        )
+        return digits and isinstance(test.left, ast.Name) and test.left.id == var
+    return False
+
+
+def _compiled_nondigit(node: ast.AST | None) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and _func_name(node) == "compile"
+        and bool(node.args)
+        and _is_nondigit_pattern(node.args[0])
+    )
+
+
+def _stripped_operand(call: ast.Call, compiled: set[str]) -> ast.AST | None:
+    """The text from which ``call`` removes every non-digit, or ``None``."""
+    name, args = _func_name(call), call.args
+    receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
+    if name == "sub" and len(args) >= 3 and _is_nondigit_pattern(args[0]):
+        return args[2] if _empty_string(args[1]) else None
+    if name == "sub" and len(args) >= 2 and _empty_string(args[0]):
+        by_name = isinstance(receiver, ast.Name) and receiver.id in compiled
+        return args[1] if by_name or _compiled_nondigit(receiver) else None
+    if name == "join" and len(args) == 1 and isinstance(args[0], ast.GeneratorExp | ast.ListComp):
+        gen = args[0].generators[0]
+        if len(args[0].generators) == 1 and isinstance(gen.target, ast.Name):
+            var = gen.target.id
+            if any(_keeps_digits(t, var) for t in gen.ifs):
+                return gen.iter
+    if name == "filter" and receiver is None and len(args) == 2:
+        fn = args[0]
+        if isinstance(fn, ast.Attribute) and fn.attr in _DIGIT_TESTS:
+            return args[1]
+        if isinstance(fn, ast.Lambda) and len(fn.args.args) == 1:
+            return args[1] if _keeps_digits(fn.body, fn.args.args[0].arg) else None
+    return None
+
+
+def _strips_a_parameter(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, compiled: set[str]
+) -> bool:
+    """``fn`` strips non-digits from a parameter whose own name gives no hint.
+
+    A parameter called ``cnpj`` is already reported at the operation itself.
+    """
+    params = {a.arg for a in (*fn.args.posonlyargs, *fn.args.args)}
+    for sub in ast.walk(fn):
+        operand = _stripped_operand(sub, compiled) if isinstance(sub, ast.Call) else None
+        if operand is None or _operand_hint(operand):
+            continue
+        if any(isinstance(n, ast.Name) and n.id in params for n in ast.walk(operand)):
+            return True
+    return False
+
+
+def _names_cnpj(node: ast.AST) -> bool:
+    """Like ``_mentions_cnpj``, but also accepts column keys such as ``df["CNPJ"]``."""
+    return _mentions_cnpj(node) or any(
+        isinstance(s, ast.Constant)
+        and isinstance(s.value, str)
+        and len(s.value) < 64
+        and _carries_letters(s.value)
+        for s in ast.walk(node)
+    )
+
+
 class _Visitor(ast.NodeVisitor):
-    def __init__(self) -> None:
+    def __init__(self, tree: ast.AST) -> None:
+        # Names are resolved per module, without scopes. A name bound more than once to
+        # different things is ambiguous and is left out.
+        bound: dict[str, list[bool]] = {}
+        for sub in ast.walk(tree):
+            if isinstance(sub, ast.Assign):
+                for t in sub.targets:
+                    if isinstance(t, ast.Name):
+                        bound.setdefault(t.id, []).append(_compiled_nondigit(sub.value))
+        self.compiled = {n for n, v in bound.items() if all(v)}
+        defs: dict[str, list[bool]] = {}
+        for sub in ast.walk(tree):
+            if isinstance(sub, ast.FunctionDef | ast.AsyncFunctionDef):
+                defs.setdefault(sub.name, []).append(_strips_a_parameter(sub, self.compiled))
+        self.strippers = {n for n, v in defs.items() if all(v)}
         self.hits: list[tuple[str, int, int, Confidence]] = []
 
     def _add(self, rule: str, node: ast.AST, conf: Confidence | None) -> None:
@@ -192,9 +306,6 @@ class _Visitor(ast.NodeVisitor):
                     self._add("ODE001", node, "high")
             else:
                 self._add("ODE001", node, _operand_hint(arg))
-        elif name == "sub" and len(args) >= 3 and _is_nondigit_pattern(args[0]):
-            if _empty_string(args[1]):
-                self._add("ODE002", node, _operand_hint(args[2]))
         elif name == "astype" and receiver is not None and args:
             target = args[0]
             if isinstance(target, ast.Dict):
@@ -214,6 +325,12 @@ class _Visitor(ast.NodeVisitor):
             if isinstance(fill, ast.Constant) and fill.value == "0":
                 self._add("ODE005", node, _operand_hint(receiver))
 
+        stripped = _stripped_operand(node, self.compiled)
+        if stripped is not None:
+            self._add("ODE002", node, _operand_hint(stripped))
+        self._check_wrapper(node, name, receiver)
+        self._check_digits_only(node, name, receiver)
+
         dtype = kw.get("dtype")
         if isinstance(dtype, ast.Dict):  # read_csv(..., dtype={"CNPJ": int})
             for k, v in zip(dtype.keys, dtype.values, strict=True):
@@ -221,11 +338,56 @@ class _Visitor(ast.NodeVisitor):
                     self._add("ODE003", node, _operand_hint(k))
         self.generic_visit(node)
 
+    def visit_Compare(self, node: ast.Compare) -> None:
+        """``cnpj[8:12] == "0001"``"""
+        sides = [node.left, *node.comparators]
+        eq = all(isinstance(op, ast.Eq | ast.NotEq) for op in node.ops)
+        literal = any(isinstance(s, ast.Constant) and s.value == "0001" for s in sides)
+        if eq and literal and any(_names_cnpj(s) for s in sides):
+            self._add("ODE008", node, "review")
+        self.generic_visit(node)
+
+    def _is_stripper(self, fn: ast.AST) -> bool:
+        if isinstance(fn, ast.Lambda):
+            return _strips_a_parameter(fn, self.compiled)
+        return isinstance(fn, ast.Name) and fn.id in self.strippers
+
+    def _check_wrapper(self, node: ast.Call, name: str, receiver: ast.AST | None) -> None:
+        args = node.args
+        if receiver is None and name in self.strippers:
+            hints = [h for a in args if (h := _operand_hint(a))]
+            if hints:
+                self._add("ODE006", node, "high" if "high" in hints else "review")
+        elif name in {"apply", "map"} and receiver is not None and args:
+            if self._is_stripper(args[0]):  # df["CNPJ"].apply(clean)
+                self._add("ODE006", node, _operand_hint(receiver))
+        elif name == "map" and len(args) >= 2 and self._is_stripper(args[0]):
+            self._add("ODE006", node, _operand_hint(args[1]))
+
+    def _check_digits_only(self, node: ast.Call, name: str, receiver: ast.AST | None) -> None:
+        """CNPJ only (a CPF has no letters), and always for review: a numeric branch may be fine."""
+        args = node.args
+        if receiver is None:
+            return
+        if name in _DIGIT_TESTS:
+            if not _single_char(receiver) and _names_cnpj(receiver):
+                self._add("ODE007", node, "review")
+            return
+        if name not in {"match", "fullmatch", "search", "findall", "extract", "contains"}:
+            return
+        if not args or not isinstance(args[0], ast.Constant) or not isinstance(args[0].value, str):
+            return
+        if _DIGITS_ONLY.match(args[0].value):
+            is_str = isinstance(receiver, ast.Attribute) and receiver.attr == "str"
+            target = receiver if is_str else (args[1] if len(args) > 1 else None)
+            if target is not None and _names_cnpj(target):
+                self._add("ODE007", node, "review")
+
 
 def scan_source(source: str, path: str = "<string>") -> list[Finding]:
     """Scan one module's source. Raises ``SyntaxError`` for invalid Python."""
     tree = ast.parse(source, filename=path)
-    v = _Visitor()
+    v = _Visitor(tree)
     v.visit(tree)
     lines = source.splitlines()
     out: list[Finding] = []
@@ -238,7 +400,7 @@ def scan_source(source: str, path: str = "<string>") -> list[Finding]:
     return out
 
 
-def _iter_files(root: Path, excludes: Sequence[str]) -> Iterator[Path]:
+def _iter_files(root: Path, excludes: Sequence[str], suffixes: tuple[str, ...]) -> Iterator[Path]:
     if root.is_file():
         yield root
         return
@@ -247,7 +409,7 @@ def _iter_files(root: Path, excludes: Sequence[str]) -> Iterator[Path]:
             d for d in dirnames if not any(fnmatch.fnmatch(d, pat) for pat in excludes)
         )
         for name in sorted(filenames):
-            if name.endswith(".py"):
+            if name.lower().endswith(suffixes):
                 yield Path(dirpath) / name
 
 
@@ -257,8 +419,13 @@ def scan_path(
     exclude: Iterable[str] = (),
     ignore_rules: Iterable[str] = (),
     max_bytes: int = DEFAULT_MAX_BYTES,
+    sql: bool = False,
+    dialect: str | None = None,
 ) -> ScanReport:
-    """Scan ``.py`` files under ``root`` (a directory or a single file)."""
+    """Scan ``.py`` files under ``root`` (a directory or a single file).
+
+    With ``sql=True``, ``.sql`` files are scanned too (extra ``sql``), using ``dialect``.
+    """
     base = Path(root)
     if not base.exists():
         raise ConfigurationError("path does not exist")
@@ -266,10 +433,15 @@ def scan_path(
     unknown = ignored - RULES.keys()
     if unknown:
         raise ConfigurationError(f"unknown rule(s): {sorted(unknown)}")
+    if sql:
+        from .sql import check_dialect
+
+        check_dialect(dialect)
+    suffixes = (".py", ".sql") if sql else (".py",)
     excludes = (*DEFAULT_EXCLUDES, *exclude)
     report = ScanReport()
     anchor = base if base.is_dir() else base.parent
-    for f in _iter_files(base, excludes):
+    for f in _iter_files(base, excludes, suffixes):
         rel = f.relative_to(anchor).as_posix()
         if any(fnmatch.fnmatch(rel, pat) for pat in exclude):
             continue
@@ -285,7 +457,16 @@ def scan_path(
             report.skipped.append(SkippedFile(rel, "UNREADABLE"))
             continue
         try:
-            found = scan_source(source, rel)
+            if sql and f.suffix.lower() == ".sql":
+                from .sql import UnsupportedSQL, scan_sql
+
+                try:
+                    found = scan_sql(source, rel, dialect=dialect)
+                except UnsupportedSQL:
+                    report.skipped.append(SkippedFile(rel, "UNSUPPORTED_SQL"))
+                    continue
+            else:
+                found = scan_source(source, rel)
         except (SyntaxError, ValueError):
             report.skipped.append(SkippedFile(rel, "SYNTAX_ERROR"))
             continue

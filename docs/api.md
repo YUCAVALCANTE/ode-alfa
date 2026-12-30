@@ -59,3 +59,18 @@ ode-alfa {validate,dv,format} {cpf,cnpj} VALOR|-
 | `format` | O identificador com máscara | 0, ou 2 com formato inválido |
 
 Com `-`, lê um valor por linha da entrada padrão / with `-`, reads one value per line from stdin.
+
+## Chave de acesso / Access key (`ode_alfa.nfe_key`, 0.4.0)
+
+Chave de 44 posições dos documentos fiscais eletrônicos (NF-e, NFC-e, CT-e...), com CNPJ
+alfanumérico nas posições 7 a 20, conforme a Nota Técnica Conjunta DFe 2025.001.
+
+| Função | Comportamento |
+|---|---|
+| `validate(value)` | `KeyValidation` com `valid`, `reason`, `expected_dv` e `normalized` (fora do `repr`) |
+| `is_valid(value)` | `True` só com formato e DV corretos |
+| `calculate_dv(base)` | DV das 43 primeiras posições |
+| `normalize(value)` | Aceita texto corrido ou onze grupos de quatro |
+| `issuer_cnpj(value)` | CNPJ do emitente, ou `None` se o campo não traz CNPJ válido (ex.: emitente com CPF) |
+
+Uma chave válida não prova que o documento existe.

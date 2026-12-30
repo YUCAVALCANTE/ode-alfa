@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from operator import mul
 from typing import Literal
 
 Kind = Literal["cpf", "cnpj"]
@@ -29,7 +30,7 @@ _MASK = {
 }
 _BASE = {"cpf": re.compile(r"[0-9]{9}"), "cnpj": re.compile(r"[A-Z0-9]{12}")}
 _WEIGHTS: dict[Kind, tuple[Sequence[int], Sequence[int]]] = {
-    "cpf": (range(10, 1, -1), range(11, 1, -1)),
+    "cpf": ((10, 9, 8, 7, 6, 5, 4, 3, 2), (11, 10, 9, 8, 7, 6, 5, 4, 3, 2)),
     "cnpj": ((5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2), (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)),
 }
 
@@ -66,14 +67,24 @@ def normalize(value: object, kind: Kind) -> str:
     if _RAW[kind].fullmatch(s):
         return s
     if _MASK[kind].fullmatch(s):
-        return re.sub(r"[./-]", "", s)
+        return s.replace(".", "").replace("/", "").replace("-", "")
     raise ValueError("INVALID_FORMAT")
 
 
-def _digit(base: str, weights: Sequence[int]) -> str:
-    # CNPJ rule: character value = ASCII - 48 (0-9 keep their value, A-Z become 17-42).
-    r = sum((ord(c) - 48) * w for c, w in zip(base, weights, strict=True)) % 11
-    return str(0 if r < 2 else 11 - r)
+# CNPJ rule: character value = ASCII - 48 (0-9 keep their value, A-Z become 17-42). Subtracting
+# 48 from every character is the same as subtracting 48 * sum(weights) from the weighted sum.
+_OFFSETS: dict[Kind, tuple[int, int]] = {
+    k: (48 * sum(w1), 48 * sum(w2)) for k, (w1, w2) in _WEIGHTS.items()
+}
+_DIGIT = "00987654321"  # remainder -> check digit: 0 and 1 give 0, r gives 11 - r
+
+
+def _dv(base: str, kind: Kind) -> str:
+    """Check digits of a base whose format was already verified."""
+    w1, w2 = _WEIGHTS[kind]
+    o1, o2 = _OFFSETS[kind]
+    d1 = _DIGIT[(sum(map(mul, base.encode(), w1)) - o1) % 11]
+    return d1 + _DIGIT[(sum(map(mul, (base + d1).encode(), w2)) - o2) % 11]
 
 
 def calculate_dv(base: object, kind: Kind) -> str:
@@ -81,26 +92,28 @@ def calculate_dv(base: object, kind: Kind) -> str:
     s = _text(base).upper()
     if not _BASE[kind].fullmatch(s):
         raise ValueError("INVALID_BASE")
-    w1, w2 = _WEIGHTS[kind]
-    d1 = _digit(s, w1)
-    return d1 + _digit(s + d1, w2)
+    return _dv(s, kind)
 
 
-def validate(value: object, kind: Kind) -> Validation:
-    """Validate format and check digits. Never raises for bad input: the reason explains it."""
+def check(value: object, kind: Kind) -> tuple[Reason, str | None, str | None]:
+    """``(reason, normalized, expected_dv)``: ``validate`` without building an object."""
     if value is None:
-        return Validation(False, None, "MISSING")
+        return "MISSING", None, None
     try:
         s = normalize(value, kind)
     except ValueError as exc:
         ascii_error = str(exc) == "EXPECTED_ASCII_TEXT"
-        reason: Reason = "EXPECTED_ASCII_TEXT" if ascii_error else "INVALID_FORMAT"
-        return Validation(False, None, reason)
-    dv = calculate_dv(s[:-2], kind)
-    if len(set(s)) == 1:
-        return Validation(False, s, "REPEATED_SEQUENCE", dv)
-    ok = s[-2:] == dv
-    return Validation(ok, s, "OK" if ok else "DV_MISMATCH", dv)
+        return ("EXPECTED_ASCII_TEXT" if ascii_error else "INVALID_FORMAT"), None, None
+    dv = _dv(s[:-2], kind)
+    if s == s[0] * len(s):
+        return "REPEATED_SEQUENCE", s, dv
+    return ("OK" if s[-2:] == dv else "DV_MISMATCH"), s, dv
+
+
+def validate(value: object, kind: Kind) -> Validation:
+    """Validate format and check digits. Never raises for bad input: the reason explains it."""
+    reason, normalized, dv = check(value, kind)
+    return Validation(reason == "OK", normalized, reason, dv)
 
 
 def format_id(value: object, kind: Kind) -> str:

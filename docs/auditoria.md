@@ -19,10 +19,13 @@ semântica.
 | Regra | Detecta | Exemplo | Recomendação |
 |---|---|---|---|
 | ODE001 | Conversão numérica | `int(cnpj)`, `pd.to_numeric(df["CPF"])`, `int(cnpj[:8])` | Manter como texto; corrigir o schema de origem |
-| ODE002 | `re.sub` que remove todo não dígito | `re.sub(r"\D", "", cnpj)` | Remover só `.`, `/` e `-` após validar o formato |
+| ODE002 | Remoção de todo não dígito | `re.sub(r"\D", "", cnpj)`, `re.compile(r"\D").sub("", cnpj)`, `"".join(c for c in cnpj if c.isdigit())`, `filter(str.isdigit, cnpj)` | Remover só `.`, `/` e `-` após validar o formato |
 | ODE003 | `dtype`/`astype` numérico | `read_csv(..., dtype={"CNPJ": int})`, `.astype("int64")` | Ler e guardar como `string` |
 | ODE004 | `.str.replace` que remove todo não dígito | `df["cnpj"].str.replace(r"\D", "", regex=True)` | Remover só a máscara |
 | ODE005 | Preenchimento com zeros | `cnpj.zfill(14)`, `.str.pad(14, fillchar="0")` | Não reconstruir zeros sem fonte autoritativa |
+| ODE006 | Identificador passado a uma função do mesmo módulo, ou lambda, que remove todo não dígito | `limpa(cnpj)`, `df["CNPJ"].apply(limpa)` | Trocar por uma função que remova só a máscara |
+| ODE007 | Padrão ou teste só de dígitos em CNPJ (sempre `review`) | `re.fullmatch(r"\d{14}", cnpj)`, `df["CNPJ"].str.extract(r"(\d+)")`, `cnpj.isdigit()` | Validar com `cnpj.validate` |
+| ODE008 | `0001` como prova de matriz (sempre `review`) | `cnpj[8:12] == "0001"` | Uma filial com outro número pode virar matriz: usar o campo do cadastro |
 
 Converter **um caractere** (`int(doc[i])`) é o cálculo normal do DV e só é achado quando o
 operando é CNPJ: com letras, `int("A")` lança `ValueError` desde 2026.
@@ -44,8 +47,55 @@ operando é CNPJ: com letras, `int("A")` lança `ValueError` desde 2026.
 | Cinco repositórios de dados do autor (sem CPF/CNPJ) | 60 | 0 | Sem falsos positivos |
 | Código-fonte do `validate-docbr` 2.0.1 | 12 | 6 → 0 | Os 6 eram `int(doc[i])` em CPF/CNH/PIS (cálculo do DV): falsos positivos eliminados pela regra de caractere único |
 
-Ainda não cobertos: SQL, notebooks, análise de fluxo entre funções e aliases
+Ainda não cobertos: notebooks, SQL dentro de strings Python, funções importadas de outro módulo e aliases
 (`x = cnpj; int(x)`).
+
+### SQL e SARIF (0.4.0)
+
+`--sql` inclui arquivos `.sql` e exige `pip install "ode-alfa[sql]"`; sem a opção, nada muda.
+Informe o dialeto (`--dialect tsql`, `postgres`, `bigquery`, `oracle`, `snowflake`...), porque o
+mesmo texto pode ter leituras diferentes. As regras são as mesmas: `CAST(cnpj AS BIGINT)`,
+`REGEXP_REPLACE(cnpj, '[^0-9]', '')`, `cnpj BIGINT` em `CREATE`/`ALTER TABLE`,
+`LPAD(cnpj, 14, '0')`, `cnpj ~ '^[0-9]{14}$'`. Marcações Jinja (dbt) são neutralizadas antes da
+leitura. Script que o sqlglot não lê entra em `files_skipped` (`SYNTAX_ERROR` ou
+`UNSUPPORTED_SQL`). Supressão: `-- ode-alfa: ignore[ODE001]`.
+
+`--format sarif` gera SARIF 2.1.0. Rode a partir da raiz do repositório, para que os caminhos
+apareçam certos no GitHub:
+
+```yaml
+- run: ode-alfa scan src --format sarif --output ode-alfa.sarif || test $? -eq 1
+- uses: github/codeql-action/upload-sarif@v4
+  with: { sarif_file: ode-alfa.sarif }
+```
+
+## Ensaio de limpeza (`ode-alfa simulate`)
+
+Responde, **antes** de migrar, quantos documentos distintos uma limpeza legada fundiria:
+
+```bash
+ode-alfa simulate cnpj clientes.csv --column CNPJ --transform digits
+ode-alfa simulate cnpj --synthetic 10000 --seed 1
+```
+
+```python
+from ode_alfa.audit.simulate import simulate
+
+r = simulate(["1A2345670B0020", "1B2345670A0020"], "cnpj", "digits")
+r.merged_documents, r.merged_groups, r.safe  # (2, 1, False)
+simulate(valores, "cnpj", minha_funcao_de_limpeza)  # também aceita a sua função
+```
+
+| `--transform` | Limpeza |
+|---|---|
+| `digits` | remove tudo que não é dígito |
+| `digits-zfill` | idem, e completa com zeros à esquerda |
+| `digits-int` | idem, e converte para inteiro |
+
+As contagens são de documentos válidos distintos, não de linhas. Como ainda há poucos CNPJs com
+letras, `--synthetic N` acrescenta CNPJs gerados. Eles são sorteios uniformes: servem para mostrar
+que a limpeza é insegura, **não** para prever a taxa real de colisão. Um número gerado pode coincidir
+com uma inscrição real. Saída: 0 segura para estes dados, 1 com perdas, 2 erro.
 
 ## Auditoria de migração (`ode-alfa audit`)
 
@@ -78,7 +128,12 @@ semelhança.
 | Sinal (contado à parte) | Critério |
 |---|---|
 | `valid_to_invalid` | Era válido antes e não é depois |
-| `collision` | Dois ou mais documentos válidos **distintos** antes convergem para o mesmo valor depois |
+| `collision` | Dois ou mais documentos válidos **distintos** antes convergem para o mesmo valor depois, **mesmo que esse valor não seja mais um documento válido** |
+
+Exemplo: `1A2345670B0020` e `1B2345670A0020` são CNPJs válidos e distintos; sem as letras, os dois
+viram `123456700020`. Até a 0.3.0 esse caso contava só como `valid_to_invalid`; desde a 0.4.0 conta
+também como `collision`. Quando o valor final é inválido, ele só conta se for o que sobrou do
+original: vazios e marcadores (`N/A`, `00000000000000`) não são colisão.
 
 Os totais das categorias somam o número de chaves distintas; chaves vazias e duplicadas aparecem
 em `diagnostics`. O relatório também compara o número de documentos válidos únicos antes e

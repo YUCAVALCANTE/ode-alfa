@@ -25,7 +25,7 @@ def validate(value: object) -> Validation:
 
 def is_valid(value: object) -> bool:
     """``True`` only for a well-formed CPF with matching check digits."""
-    return _core.validate(value, "cpf").valid
+    return _core.check(value, "cpf")[0] == "OK"
 
 
 def format(value: object) -> str:

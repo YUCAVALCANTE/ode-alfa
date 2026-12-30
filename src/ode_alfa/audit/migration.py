@@ -10,7 +10,10 @@ value) · ``CHANGED`` (different canonical value, or no longer parseable) · ``M
 ``NEW`` · ``UNCOMPARABLE`` (blank or duplicated key).
 
 Flags: ``valid_to_invalid`` (valid before, invalid after) and ``collision`` (two or more distinct
-valid identifiers before converge to the same canonical value after).
+valid identifiers before converge to the same value after). The value after does not have to be a
+valid identifier: stripping letters usually leaves a shorter, invalid number. In that case it only
+counts when it is what is left of the original, so blanks and placeholders such as ``N/A`` or
+``00000000000000`` are not reported as collisions.
 
 The MVP keeps one entry per key in memory and refuses inputs above ``max_rows``.
 """
@@ -136,6 +139,22 @@ def _canonical(value: object, kind: Kind) -> tuple[str | None, bool]:
     return r.normalized, r.valid
 
 
+def _residue(value: object, before: str, kind: Kind) -> str | None:
+    """What is left of ``before`` in an invalid ``value``; ``None`` if it is not derived from it."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, float):
+        if not value.is_integer():  # also covers NaN and infinities
+            return None
+        value = int(value)
+    text = _canonical(value, kind)[0] or "".join(c for c in str(value) if c.isalnum()).upper()
+    core = text.lstrip("0")  # zeros may have been lost or padded back
+    if len(core) < 2:
+        return None
+    rest = iter(before)
+    return text if all(c in rest for c in core) else None  # core is a subsequence of before
+
+
 def compare(
     before: Iterable[tuple[object, object]],
     after: Iterable[tuple[object, object]],
@@ -156,7 +175,7 @@ def compare(
 
     counts: Counter[str] = Counter()
     results: dict[str, KeyResult] = {}
-    converge: defaultdict[str, set[str]] = defaultdict(set)  # after canonical -> before canonicals
+    converge: defaultdict[str, set[str]] = defaultdict(set)  # value after -> canonicals before
     members: defaultdict[str, list[str]] = defaultdict(list)
     valid_b: set[str] = set()
     valid_a: set[str] = set()
@@ -184,9 +203,11 @@ def compare(
             else:
                 cat = "CHANGED"
             lost = okb and not oka
-            if okb and oka and cb and ca:
-                converge[ca].add(cb)
-                members[ca].append(key)
+            if okb and cb:
+                target = ca if oka else _residue(va, cb, k)
+                if target:
+                    converge[target].add(cb)
+                    members[target].append(key)
         counts[cat] += 1
         results[key] = KeyResult(key, cat, valid_to_invalid=lost)
 
