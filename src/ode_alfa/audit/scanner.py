@@ -8,8 +8,8 @@ proof of semantics; the scanner never edits code and never reports source text.
 
 Rules: ODE001 numeric cast · ODE002 stripping non-digits (``re.sub``, compiled patterns,
 ``isdigit`` filters) · ODE003 integer dtype / ``astype`` · ODE004 ``.str.replace`` stripping
-non-digits · ODE005 ``zfill``/zero padding · ODE006 identifier passed to a function of the same
-module (or a lambda) that strips non-digits · ODE007 digits-only pattern or test on a CNPJ ·
+non-digits · ODE005 ``zfill``/zero padding · ODE006 identifier passed to a function of the scanned
+tree (or a lambda) that strips non-digits · ODE007 digits-only pattern or test on a CNPJ ·
 ODE008 ``0001`` taken as proof that a CNPJ is the head office. Access keys of fiscal documents
 (``chave_nfe``, ``chNFe``) embed a CNPJ and follow the same rules.
 Suppress a line with ``# ode-alfa: ignore`` or ``# ode-alfa: ignore[ODE001]``.
@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Literal
 
 from ..errors import ConfigurationError
+from ._modules import Index, Module, summarize
 
 Confidence = Literal["high", "review"]
 
@@ -111,6 +112,12 @@ class ScanReport:
         return not self.skipped
 
 
+# Names that contain "documento" or "inscricao" but hold something else
+_NOT_ID = re.compile(
+    r"(^|_)(valor|vlr|vl|total|data|dt|tipo|tp|qtde?|quantidade|serie)_|municipal|estadual", re.I
+)
+
+
 def _carries_letters(text: str) -> bool:
     return bool(_LETTERS.search(text))
 
@@ -120,9 +127,15 @@ def _hint(text: str | None) -> Confidence | None:
         return None
     if _STRONG.search(text):
         return "high"
-    if _WEAK.search(text):
+    if _WEAK.search(text) and not _NOT_ID.search(text):
         return "review"
     return None
+
+
+def _letter_hint(node: ast.AST) -> Confidence | None:
+    """Like ``_operand_hint``, but ``None`` for a CPF: it has no letters to lose."""
+    hint = _operand_hint(node)
+    return None if hint == "high" and not _names_cnpj(node) else hint
 
 
 def _operand_hint(node: ast.AST) -> Confidence | None:
@@ -267,8 +280,27 @@ def _names_cnpj(node: ast.AST) -> bool:
     )
 
 
+def _dotted_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _dotted_name(node.value)
+        return f"{base}.{node.attr}" if base else None
+    return None
+
+
+def _summary(tree: ast.Module, path: str) -> Module:
+    compiled = _Visitor(tree).compiled
+
+    def strips(fn: ast.AST) -> bool:
+        assert isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef)
+        return _strips_a_parameter(fn, compiled)
+
+    return summarize(tree, path, strips)
+
+
 class _Visitor(ast.NodeVisitor):
-    def __init__(self, tree: ast.AST) -> None:
+    def __init__(self, tree: ast.AST, imported: Iterable[str] = ()) -> None:
         # Names are resolved per module, without scopes. A name bound more than once to
         # different things is ambiguous and is left out.
         bound: dict[str, list[bool]] = {}
@@ -283,6 +315,8 @@ class _Visitor(ast.NodeVisitor):
             if isinstance(sub, ast.FunctionDef | ast.AsyncFunctionDef):
                 defs.setdefault(sub.name, []).append(_strips_a_parameter(sub, self.compiled))
         self.strippers = {n for n, v in defs.items() if all(v)}
+        self.strippers |= {n for n in imported if n.split(".")[0] not in defs.keys() | bound.keys()}
+        self.cpf_tests: set[ast.AST] = set()  # len(x) == 11 and x.isdigit()
         self.hits: list[tuple[str, int, int, Confidence]] = []
 
     def _add(self, rule: str, node: ast.AST, conf: Confidence | None) -> None:
@@ -317,7 +351,7 @@ class _Visitor(ast.NodeVisitor):
         elif name == "replace" and receiver is not None and len(args) >= 2:
             is_str_accessor = isinstance(receiver, ast.Attribute) and receiver.attr == "str"
             if is_str_accessor and _is_nondigit_pattern(args[0]) and _empty_string(args[1]):
-                self._add("ODE004", node, _operand_hint(receiver))
+                self._add("ODE004", node, _letter_hint(receiver))
         elif name == "zfill" and receiver is not None:
             self._add("ODE005", node, _operand_hint(receiver))
         elif name == "pad" and receiver is not None:
@@ -327,7 +361,7 @@ class _Visitor(ast.NodeVisitor):
 
         stripped = _stripped_operand(node, self.compiled)
         if stripped is not None:
-            self._add("ODE002", node, _operand_hint(stripped))
+            self._add("ODE002", node, _letter_hint(stripped))
         self._check_wrapper(node, name, receiver)
         self._check_digits_only(node, name, receiver)
 
@@ -336,6 +370,26 @@ class _Visitor(ast.NodeVisitor):
             for k, v in zip(dtype.keys, dtype.values, strict=True):
                 if k is not None and _dtype_is_numeric(v):
                     self._add("ODE003", node, _operand_hint(k))
+        self.generic_visit(node)
+
+    def visit_BoolOp(self, node: ast.BoolOp) -> None:
+        """``len(doc) == 11 and doc.isdigit()`` is the CPF branch, where digits are right."""
+        eleven = {
+            ast.dump(v.left.args[0])
+            for v in node.values
+            if isinstance(v, ast.Compare)
+            and isinstance(v.left, ast.Call)
+            and _func_name(v.left) == "len"
+            and v.left.args
+            and isinstance(v.ops[0], ast.Eq)
+            and isinstance(v.comparators[0], ast.Constant)
+            and v.comparators[0].value == 11
+        }
+        if eleven and isinstance(node.op, ast.And):
+            for v in node.values:
+                called_on = v.func if isinstance(v, ast.Call) else None
+                if isinstance(called_on, ast.Attribute) and ast.dump(called_on.value) in eleven:
+                    self.cpf_tests.add(v)
         self.generic_visit(node)
 
     def visit_Compare(self, node: ast.Compare) -> None:
@@ -350,19 +404,19 @@ class _Visitor(ast.NodeVisitor):
     def _is_stripper(self, fn: ast.AST) -> bool:
         if isinstance(fn, ast.Lambda):
             return _strips_a_parameter(fn, self.compiled)
-        return isinstance(fn, ast.Name) and fn.id in self.strippers
+        return _dotted_name(fn) in self.strippers
 
     def _check_wrapper(self, node: ast.Call, name: str, receiver: ast.AST | None) -> None:
         args = node.args
-        if receiver is None and name in self.strippers:
-            hints = [h for a in args if (h := _operand_hint(a))]
+        if _dotted_name(node.func) in self.strippers:
+            hints = [h for a in args if (h := _letter_hint(a))]
             if hints:
                 self._add("ODE006", node, "high" if "high" in hints else "review")
         elif name in {"apply", "map"} and receiver is not None and args:
             if self._is_stripper(args[0]):  # df["CNPJ"].apply(clean)
-                self._add("ODE006", node, _operand_hint(receiver))
+                self._add("ODE006", node, _letter_hint(receiver))
         elif name == "map" and len(args) >= 2 and self._is_stripper(args[0]):
-            self._add("ODE006", node, _operand_hint(args[1]))
+            self._add("ODE006", node, _letter_hint(args[1]))
 
     def _check_digits_only(self, node: ast.Call, name: str, receiver: ast.AST | None) -> None:
         """CNPJ only (a CPF has no letters), and always for review: a numeric branch may be fine."""
@@ -370,6 +424,8 @@ class _Visitor(ast.NodeVisitor):
         if receiver is None:
             return
         if name in _DIGIT_TESTS:
+            if node in self.cpf_tests:
+                return
             if not _single_char(receiver) and _names_cnpj(receiver):
                 self._add("ODE007", node, "review")
             return
@@ -384,10 +440,16 @@ class _Visitor(ast.NodeVisitor):
                 self._add("ODE007", node, "review")
 
 
-def scan_source(source: str, path: str = "<string>") -> list[Finding]:
-    """Scan one module's source. Raises ``SyntaxError`` for invalid Python."""
+def scan_source(
+    source: str, path: str = "<string>", *, imported: Iterable[str] = ()
+) -> list[Finding]:
+    """Scan one module's source. Raises ``SyntaxError`` for invalid Python.
+
+    ``imported`` names functions of other files that strip non-digits, as called here
+    (``"digits"``, ``"utils.digits"``); ``scan_path`` works them out by itself.
+    """
     tree = ast.parse(source, filename=path)
-    v = _Visitor(tree)
+    v = _Visitor(tree, imported)
     v.visit(tree)
     lines = source.splitlines()
     out: list[Finding] = []
@@ -398,6 +460,19 @@ def scan_source(source: str, path: str = "<string>") -> list[Finding]:
             continue
         out.append(Finding(rule, path, line, col + 1, conf, RULES[rule]))
     return out
+
+
+def _python_index(files: Iterable[tuple[Path, str]], max_bytes: int) -> dict[str, set[str]]:
+    """First pass: for each file, the stripping functions it imports from the others."""
+    modules: dict[str, Module] = {}
+    for f, rel in files:
+        try:
+            if f.stat().st_size <= max_bytes:
+                modules[rel] = _summary(ast.parse(f.read_text(encoding="utf-8")), rel)
+        except (OSError, SyntaxError, ValueError):
+            continue  # reported by the second pass
+    index = Index(list(modules.values()))
+    return {rel: index.visible(m) for rel, m in modules.items()}
 
 
 def _iter_files(root: Path, excludes: Sequence[str], suffixes: tuple[str, ...]) -> Iterator[Path]:
@@ -441,10 +516,15 @@ def scan_path(
     excludes = (*DEFAULT_EXCLUDES, *exclude)
     report = ScanReport()
     anchor = base if base.is_dir() else base.parent
-    for f in _iter_files(base, excludes, suffixes):
-        rel = f.relative_to(anchor).as_posix()
-        if any(fnmatch.fnmatch(rel, pat) for pat in exclude):
-            continue
+    found_files = [
+        (f, f.relative_to(anchor).as_posix()) for f in _iter_files(base, excludes, suffixes)
+    ]
+    files = [
+        (f, rel) for f, rel in found_files if not any(fnmatch.fnmatch(rel, p) for p in exclude)
+    ]
+    python = [(f, rel) for f, rel in files if f.suffix.lower() == ".py" and not f.is_symlink()]
+    imported = _python_index(python, max_bytes)
+    for f, rel in files:
         if f.is_symlink():
             report.skipped.append(SkippedFile(rel, "SYMLINK"))
             continue
@@ -466,7 +546,7 @@ def scan_path(
                     report.skipped.append(SkippedFile(rel, "UNSUPPORTED_SQL"))
                     continue
             else:
-                found = scan_source(source, rel)
+                found = scan_source(source, rel, imported=imported.get(rel, ()))
         except (SyntaxError, ValueError):
             report.skipped.append(SkippedFile(rel, "SYNTAX_ERROR"))
             continue

@@ -23,7 +23,7 @@ semântica.
 | ODE003 | `dtype`/`astype` numérico | `read_csv(..., dtype={"CNPJ": int})`, `.astype("int64")` | Ler e guardar como `string` |
 | ODE004 | `.str.replace` que remove todo não dígito | `df["cnpj"].str.replace(r"\D", "", regex=True)` | Remover só a máscara |
 | ODE005 | Preenchimento com zeros | `cnpj.zfill(14)`, `.str.pad(14, fillchar="0")` | Não reconstruir zeros sem fonte autoritativa |
-| ODE006 | Identificador passado a uma função do mesmo módulo, ou lambda, que remove todo não dígito | `limpa(cnpj)`, `df["CNPJ"].apply(limpa)` | Trocar por uma função que remova só a máscara |
+| ODE006 | Identificador passado a uma função do projeto analisado, mesmo importada de outro arquivo, ou lambda, que remove todo não dígito | `limpa(cnpj)`, `df["CNPJ"].apply(limpa)` | Trocar por uma função que remova só a máscara |
 | ODE007 | Padrão ou teste só de dígitos em CNPJ (sempre `review`) | `re.fullmatch(r"\d{14}", cnpj)`, `df["CNPJ"].str.extract(r"(\d+)")`, `cnpj.isdigit()` | Validar com `cnpj.validate` |
 | ODE008 | `0001` como prova de matriz (sempre `review`) | `cnpj[8:12] == "0001"` | Uma filial com outro número pode virar matriz: usar o campo do cadastro |
 
@@ -47,8 +47,13 @@ operando é CNPJ: com letras, `int("A")` lança `ValueError` desde 2026.
 | Cinco repositórios de dados do autor (sem CPF/CNPJ) | 60 | 0 | Sem falsos positivos |
 | Código-fonte do `validate-docbr` 2.0.1 | 12 | 6 → 0 | Os 6 eram `int(doc[i])` em CPF/CNH/PIS (cálculo do DV): falsos positivos eliminados pela regra de caractere único |
 
-Ainda não cobertos: notebooks, SQL dentro de strings Python, funções importadas de outro módulo e aliases
+Ainda não cobertos: notebooks, SQL dentro de strings Python, métodos de classe, funções de pacotes instalados e aliases
 (`x = cnpj; int(x)`).
+
+ODE002, ODE004, ODE006 e ODE007 não acusam operandos que só mencionam CPF: ele não tem letras.
+
+Teste em código público (dezembro de 2026): oito projetos brasileiros, cerca de 2 mil arquivos
+Python, todos lidos sem erro. Os achados são pontos a revisar, não defeitos confirmados.
 
 ### SQL e SARIF (0.4.0)
 

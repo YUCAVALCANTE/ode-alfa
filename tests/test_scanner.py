@@ -51,7 +51,6 @@ def test_positivos() -> None:
         ("ODE003", 6, "high"),
         ("ODE003", 7, "high"),
         ("ODE004", 8, "high"),
-        ("ODE002", 9, "high"),
         ("ODE001", 10, "high"),
         ("ODE001", 11, "high"),
         ("ODE005", 12, "high"),
